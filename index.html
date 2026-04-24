@@ -244,6 +244,8 @@
     .category {
       min-height: 0;
       min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -254,13 +256,17 @@
       font-weight: 800;
       text-align: center;
       font-size: clamp(0.9rem, 0.78rem + 0.45vw, 1.08rem);
-      line-height: 1.22;
+      line-height: 1.2;
       text-transform: uppercase;
       letter-spacing: 0.055em;
       border: 1px solid rgba(255, 255, 255, 0.18);
       box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.18),
         0 10px 24px rgba(5, 15, 60, 0.3);
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      word-wrap: break-word;
+      hyphens: auto;
     }
 
     .game-board-stage .grid .cell {
@@ -2231,9 +2237,16 @@
       let ambientOscs = [];
       let arpTimer = null;
       /**
-       * Tema, nedtælling, vindermelodi: egne MP3 (fx Suno) — læg i `public/` og/eller projektrod.
-       * Vindermelodi afspilles højt ved én vinder/solo; ved uafgjort bruges kort syntetisk fanfare.
+       * Tema, nedtælling, vindermelodi: egne MP3.
+       * – Ubygget: læg i public/ (fx GitHub: …/public/Temamelodi.mp3)
+       * – Efter `npm run build`: Vite lægger public/* ved siden af index.html; resolveBgmHttpPrefix fanger det.
        */
+      let _bgmHttpPrefix = null;
+      function httpPageBase() {
+        const pathname = window.location.pathname;
+        const basePath = pathname.endsWith('/') ? pathname : pathname.replace(/\/[^/]*$/, '/') || '/';
+        return new URL(basePath, window.location.origin);
+      }
       function bgmAssetUrl(file) {
         const seg = file.split('/').map(encodeURIComponent).join('/');
         try {
@@ -2246,15 +2259,51 @@
             }
             return new URL('public/' + seg, baseDir.href);
           }
-          const pathname = window.location.pathname;
-          const basePath = pathname.endsWith('/') ? pathname : pathname.replace(/\/[^/]*$/, '/') || '/';
-          return new URL(seg, new URL(basePath, window.location.origin).href);
+          const pre = _bgmHttpPrefix === null ? 'public/' : _bgmHttpPrefix;
+          return new URL(pre + seg, httpPageBase());
         } catch (e) {
-          return encodeURI('public/' + file);
+          const pre = _bgmHttpPrefix === null ? 'public/' : _bgmHttpPrefix;
+          return encodeURI(pre + file);
         }
       }
-      const BGM_THEME_SRC = bgmAssetUrl('Temamelodi.mp3');
-      const BGM_COUNTDOWN_SRC = bgmAssetUrl('Nedtællingsloop Riff.mp3');
+      function bgmUrlHref(file) {
+        const u = bgmAssetUrl(file);
+        return typeof u === 'string' ? u : u.href;
+      }
+      async function resolveBgmHttpPrefixOnce() {
+        if (window.location.protocol === 'file:') {
+          return;
+        }
+        if (_bgmHttpPrefix !== null) {
+          return;
+        }
+        const base = httpPageBase();
+        const probe = async function (prefix) {
+          const u = new URL(prefix + 'Temamelodi.mp3', base).href;
+          try {
+            const r = await fetch(u, { method: 'HEAD', cache: 'no-store' });
+            if (r.ok) {
+              return true;
+            }
+          } catch (e) {}
+          try {
+            const r2 = await fetch(u, { method: 'GET', cache: 'no-store' });
+            if (r2.ok) {
+              return true;
+            }
+          } catch (e) {}
+          return false;
+        };
+        if (await probe('')) {
+          _bgmHttpPrefix = '';
+          return;
+        }
+        if (await probe('public/')) {
+          _bgmHttpPrefix = 'public/';
+          return;
+        }
+        _bgmHttpPrefix = 'public/';
+      }
       /** Tema: baggrundsstyrke (MP3’en kan være høj i eksport) */
       const BGM_THEME_VOL = 0.14;
       /** Nedtælling: typisk høj fra Suno — hold lav så man stadig kan tænke over temaet */
@@ -2262,8 +2311,6 @@
       /** Dæk under sejrsskærm (skal være lavere end BGM_THEME_VOL) */
       const BGM_WINNER_DUCK = 0.028;
       const BGM_LOOP_FADE_SEC = 0.65;
-      /** Eksplicit vinder — afspilles højt (ikke dæmpet som tema/nedtælling) */
-      const WINNER_MELODY_SRC = bgmAssetUrl('Vindermelodi.mp3');
       const WINNER_MELODY_VOL = 0.92;
       let themeBgm = null;
       let countdownBgm = null;
@@ -2295,10 +2342,12 @@
         try {
           themeVolRest = BGM_THEME_VOL;
           countdownVolRest = BGM_COUNTDOWN_VOL;
-          themeBgm = makeCrossfadeBgm(BGM_THEME_SRC, function () {
+          const themeSrc = bgmUrlHref('Temamelodi.mp3');
+          const countSrc = bgmUrlHref('Nedtællingsloop Riff.mp3');
+          themeBgm = makeCrossfadeBgm(themeSrc, function () {
             return themeVolRest;
           });
-          countdownBgm = makeCrossfadeBgm(BGM_COUNTDOWN_SRC, function () {
+          countdownBgm = makeCrossfadeBgm(countSrc, function () {
             return countdownVolRest;
           });
         } catch (e) {
@@ -2550,7 +2599,7 @@
         if (!soundEnabled) return;
         stopWinnerMelody();
         try {
-          const el = new Audio(WINNER_MELODY_SRC);
+          const el = new Audio(bgmUrlHref('Vindermelodi.mp3'));
           el.volume = Math.min(1, WINNER_MELODY_VOL);
           el.preload = 'auto';
           winnerMelodyEl = el;
@@ -2795,7 +2844,8 @@
         playWrong: playWrong,
         playVictory: playVictory,
         playWinnerMelody: playWinnerMelody,
-        stopWinnerMelody: stopWinnerMelody
+        stopWinnerMelody: stopWinnerMelody,
+        resolveBgmForDeploy: resolveBgmHttpPrefixOnce
       };
     })();
 
@@ -2937,7 +2987,7 @@
       }
     }
 
-    function completeSetup() {
+    async function completeSetup() {
       isSoloMode = document.getElementById('modeSolo').checked;
       teamCount = getSetupTeamCount();
       answerTimeSeconds = getSelectedAnswerTimeSeconds();
@@ -2957,6 +3007,7 @@
       document.getElementById('winnerOverlay').hidden = true;
       const soundOn = document.getElementById('setupSoundOn');
       GameAudio.setSoundEnabled(soundOn ? soundOn.checked : true);
+      await GameAudio.resolveBgmForDeploy();
       GameAudio.init();
       GameAudio.startAmbient();
     }
